@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>考卷格式統一工具｜后庄國小</title>
+  <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <h1>考卷格式統一工具</h1>
+      <p>上傳考卷 Word 檔，自動套上固定版面、字型與字級，下載整理好的 Word 檔。</p>
+    </div>
+  </header>
+
+  <main class="wrap grid">
+    <section class="card" id="step1">
+      <h2><span class="num">1</span>選擇考卷</h2>
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+        <span class="drop-icon">⬆</span>
+        <strong id="dropText">拖曳或點這裡選擇考卷 Word 檔（.docx）</strong>
+        <small>舊的 .doc 檔請先用 Word「另存新檔」成 .docx。檔案只在你的電腦處理，不會上傳。</small>
+      </label>
+      <div id="analysis" class="analysis" hidden></div>
+    </section>
+
+    <section class="card" id="step2">
+      <h2><span class="num">2</span>版面與字型</h2>
+      <div class="layouts" id="layouts"></div>
+
+      <div class="row">
+        <label>標題字級
+          <select id="titleSize"><option>14</option><option>15</option><option selected>16</option><option>18</option><option>20</option></select>
+        </label>
+        <label>內文字級
+          <select id="bodySize"><option>12</option><option>13</option><option selected>14</option><option>15</option><option>16</option></select>
+        </label>
+        <label>中文字型
+          <select id="cjkFont">
+            <option selected>標楷體</option><option>新細明體</option><option>微軟正黑體</option>
+          </select>
+        </label>
+        <label>行距
+          <select id="lineSpacing">
+            <option value="single">單行</option>
+            <option value="1.15" selected>1.15 倍</option>
+            <option value="1.5">1.5 倍</option>
+            <option value="exact22">固定 22 點</option>
+          </select>
+        </label>
+        <label>邊界
+          <select id="margin">
+            <option value="narrow" selected>窄（1.27 公分）</option>
+            <option value="normal">標準（1.8 公分）</option>
+          </select>
+        </label>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox" id="fixIndent" checked> 題號凸排（題目換行時對齊題目文字）</label>
+        <label><input type="checkbox" id="colLine"> 兩欄中間加分隔線</label>
+        <label><input type="checkbox" id="pageNumbers" checked> 頁尾加「第 X 頁，共 Y 頁」</label>
+      </div>
+      <p class="hint">標題＝「一、選擇題」這類大題標題和表頭；其他文字都算內文。</p>
+    </section>
+
+    <section class="card" id="step3">
+      <h2><span class="num">3</span>表頭</h2>
+      <label class="switch"><input type="checkbox" id="addHeader" checked> 在最上面加上統一表頭</label>
+      <div class="form" id="headerForm">
+        <label class="wide">學校<input id="h_school" value="苗栗縣后庄國民小學"></label>
+        <label>學年度<input id="h_year" placeholder="115" inputmode="numeric"></label>
+        <label>學期
+          <select id="h_term"><option value="一">第一學期</option><option value="二">第二學期</option></select>
+        </label>
+        <label class="wide">考試名稱<input id="h_exam" placeholder="期末評量"></label>
+        <label>年級
+          <select id="h_grade"><option value=""></option><option>一</option><option>二</option><option>三</option><option>四</option><option>五</option><option>六</option></select>
+        </label>
+        <label>科別<input id="h_subject" placeholder="數學"></label>
+        <label>命題教師<input id="h_teacher"></label>
+        <label>作答時間（分鐘）<input id="h_time" placeholder="40" inputmode="numeric"></label>
+        <label class="wide check"><input type="checkbox" id="nameLine" checked> 加「班級／座號／姓名／得分」欄</label>
+      </div>
+    </section>
+
+    <section class="card" id="step4">
+      <h2><span class="num">4</span>產生</h2>
+      <div class="actions">
+        <button id="run" class="primary" disabled>校正並產生 Word</button>
+        <a id="download" class="button" hidden>下載校正後的 Word</a>
+      </div>
+      <p id="status" class="status">請先選擇考卷檔案。</p>
+      <p class="hint">要 PDF 最準的方法：用 Word 打開下載的檔案 →「另存新檔」→ 選 PDF。</p>
+    </section>
+
+    <section class="card full" id="previewCard" hidden>
+      <h2>預覽 <small>（網頁預覽只供參考，換頁位置以 Word 為準）</small></h2>
+      <div id="preview" class="preview"></div>
+    </section>
+  </main>
+
+  <footer class="foot wrap">
+    苗栗縣后庄國民小學・教師小工具 ｜ 所有處理都在瀏覽器完成，考卷不會離開你的電腦。
+  </footer>
+
+  <script src="vendor/jszip.min.js"></script>
+  <script src="vendor/docx-preview.min.js"></script>
+  <script src="formatter.js?v=1"></script>
+  <script src="app.js?v=1"></script>
+</body>
+</html>
