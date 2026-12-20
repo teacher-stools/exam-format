@@ -77,7 +77,12 @@
   // 保留原表頭時，這些行當成標題（用標題字級）
   const RE_TITLE_WORDS = /(學年度|學期|評量|試卷|考試|測驗|月考|期中|期末)/;
   // 注音字型（字型本身內建注音），不能換掉
-  const RE_ZHUYIN_FONT = /注音|破音|zhuyin|bopomo|ㄅ/i;
+  // 例：華康標楷注音、王漢宗中楷體注音、字咍注音楷體（Bpmf Zihi Kai）、源泉注音圓體（Bpmf GenSen）
+  const RE_ZHUYIN_FONT = /注音|破音|zhuyin|bopomo|bpmf|phonetic|ㄅ/i;
+  // 注音符號與聲調
+  const RE_BOPOMOFO = /[\u3105-\u312f\u31a0-\u31bf][ˊˇˋ˙]?/;
+  // 舊版 Word 的注音標示：EQ 方程式欄位 \o(\s\up 9(ㄊㄞˋ),太)
+  const RE_EQ_RUBY = /\bEQ\b[\s\S]*\\o/i;
 
   // ---- 小工具 --------------------------------------------------------------
   function kids(el, name) {
@@ -115,7 +120,7 @@
     const idx = order.indexOf(el.localName);
     for (let c = parent.firstChild; c; c = c.nextSibling) {
       if (c.nodeType !== 1) continue;
-      const ci = order.indexOf(c.localName);
+      const ci = c.namespaceURI === W ? order.indexOf(c.localName) : Infinity;
       if (ci > idx) { parent.insertBefore(el, c); return el; }
     }
     parent.appendChild(el);
@@ -265,7 +270,12 @@
     }
 
     // 注音
-    let ruby = 0, zhuyinRuns = 0;
+    let ruby = 0, zhuyinRuns = 0, eq = 0, plainParas = 0, zhuyinTables = 0;
+    all(body, "instrText").forEach((t) => { if (RE_EQ_RUBY.test(t.textContent)) eq++; });
+    all(body, "p").forEach((p) => { if (RE_BOPOMOFO.test(paraText(p))) plainParas++; });
+    all(body, "tbl").forEach((t) => {
+      if (all(t, "p").some((p) => RE_BOPOMOFO.test(paraText(p))) || all(t, "textDirection").length) zhuyinTables++;
+    });
     const zhuyinFonts = new Set();
     const styleZ = await styleZhuyin(zip);
     all(body, "ruby").forEach(() => ruby++);
@@ -284,7 +294,7 @@
       tables: all(body, "tbl").length,
       images: all(body, "drawing").length,
       sections: all(body, "sectPr").length,
-      zhuyin: { ruby, fontRuns: zhuyinRuns, fonts: Array.from(zhuyinFonts), styleDefault: styleZ },
+      zhuyin: { ruby, eq, plainParas, tables: zhuyinTables, fontRuns: zhuyinRuns, fonts: Array.from(zhuyinFonts), styleDefault: styleZ },
       wordHeader: { text: hdrText, suggestDelete: RE_HEADER_WORDS.test(hdrText) },
     };
   }
@@ -303,9 +313,11 @@
       setW(fonts, "eastAsia", opts.cjkFont);
       setW(fonts, "hint", "eastAsia");
     }
-    const hp = Math.max(2, Math.round(pt * 2));
-    setW(ensure(rPr, "sz", RPR_ORDER), "val", hp);
-    setW(ensure(rPr, "szCs", RPR_ORDER), "val", hp);
+    if (pt != null) {
+      const hp = Math.max(2, Math.round(pt * 2));
+      setW(ensure(rPr, "sz", RPR_ORDER), "val", hp);
+      setW(ensure(rPr, "szCs", RPR_ORDER), "val", hp);
+    }
     // 拿掉字距、字寬縮放，避免有的字被壓扁或拉寬
     removeKids(rPr, "spacing");
     removeKids(rPr, "w");
@@ -333,8 +345,10 @@
     insertOrdered(pPr, wEl(pPr.ownerDocument, "ind", attrs), PPR_ORDER);
   }
 
-  function formatParagraph(p, opts, state, inTable) {
+  function formatParagraph(p, opts, state, inTable, realTable) {
     const doc = p.ownerDocument;
+    // 「表格保留原字級」：國字注音格這類用表格排的題目，字級和行距都不動
+    const keepSize = !!(opts.keepTableSize && realTable);
     const pPr = kid(p, "pPr") || insertOrdered(p, wEl(doc, "pPr"), P_ORDER);
     const text = paraText(p);
     const c = classify(text);
@@ -342,12 +356,12 @@
     // 保留原表頭時：第一題之前、像「○○學年度期末評量」的行用標題字級
     const keptTitle = !opts.addHeader && state.beforeContent && c.kind === "text" && RE_TITLE_WORDS.test(text);
     const isTitle = c.kind === "section" || keptTitle;
-    const pt = isTitle ? opts.titleSize : opts.bodySize;
+    const pt = keepSize ? null : isTitle ? opts.titleSize : opts.bodySize;
 
     // 注音標示（Word「注音標示」功能）：依原本的比例調整上方注音的大小
     const rtSize = new Map();
     all(p, "ruby").forEach((ruby) => {
-      if (ownerPara(ruby) !== p) return;
+      if (ownerPara(ruby) !== p || pt == null) return;
       const rp = kid(ruby, "rubyPr");
       const get = (n) => { const e = rp && kid(rp, n); return e ? +e.getAttributeNS(W, "val") || 0 : 0; };
       const set = (n, v) => { const e = rp && kid(rp, n); if (e) setW(e, "val", v); };
@@ -373,14 +387,30 @@
       for (let a = r.parentNode; a && a !== p; a = a.parentNode) {
         if (a.namespaceURI === W && a.localName === "rt") { rt = a; break; }
       }
-      if (rt) applyRunFormat(rPr, opts, rtSize.get(rt) || pt / 2, undefined, true);
-      else if (applyRunFormat(rPr, opts, pt, isTitle ? true : undefined)) hasZhuyin = true;
+      if (rt) { applyRunFormat(rPr, opts, pt == null ? null : rtSize.get(rt) || pt / 2, undefined, true); return; }
+
+      // EQ 欄位注音：字級改了，裡面的注音大小（hps）和上移距離（\up）也要等比例改
+      const instr = kid(r, "instrText");
+      const isEq = instr && pt != null && RE_EQ_RUBY.test(instr.textContent);
+      const szEl = kid(rPr, "sz");
+      const oldHp = (szEl && +szEl.getAttributeNS(W, "val")) || 24;
+
+      if (applyRunFormat(rPr, opts, pt, isTitle ? true : undefined)) hasZhuyin = true;
+
+      if (isEq) {
+        hasZhuyin = true;
+        const k = Math.round(pt * 2) / oldHp;
+        instr.textContent = instr.textContent
+          .replace(/hps\s*(\d+)/gi, (m, n) => "hps" + Math.max(2, Math.round(n * k)))
+          .replace(/\\up\s*(\d+)/gi, (m, n) => "\\up " + Math.round(n * k));
+      }
+      if (!hasZhuyin && RE_BOPOMOFO.test(paraText(r))) hasZhuyin = true;
     });
     // 段落標記本身（影響空白行高度）
     applyRunFormat(ensure(pPr, "rPr", PPR_ORDER), opts, pt);
 
     if (inTable) {
-      applyParaSpacing(pPr, opts, 0, hasZhuyin);
+      if (!keepSize) applyParaSpacing(pPr, opts, 0, hasZhuyin);
       return;
     }
 
@@ -621,6 +651,7 @@
     colSpace: 425,
     colLine: false,
     fixIndent: true,
+    keepTableSize: false,
     sectionGap: 120,
     addHeader: true,
     nameLine: true,
@@ -651,7 +682,7 @@
         if (a.namespaceURI === W && a.localName === "txbxContent") inBox = true;
         a = a.parentNode;
       }
-      formatParagraph(p, opts, inBox ? { beforeContent: state.beforeContent } : state, inTable || inBox);
+      formatParagraph(p, opts, inBox ? { beforeContent: state.beforeContent } : state, inTable || inBox, inTable && !inBox);
     });
 
     // 3. 版面：只留一個節（拿掉原檔中間的分節），套上紙張、邊界、欄數

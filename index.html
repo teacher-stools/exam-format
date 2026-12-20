@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>考卷格式統一工具｜后庄國小</title>
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <header class="top">
@@ -59,6 +59,7 @@
       </div>
       <div class="checks">
         <label><input type="checkbox" id="fixIndent" checked> 題號凸排（題目換行時對齊題目文字）</label>
+        <label><input type="checkbox" id="keepTableSize"> 表格保留原字級（國字注音格、直書注音格用）</label>
         <label><input type="checkbox" id="colLine"> 兩欄中間加分隔線</label>
         <label><input type="checkbox" id="pageNumbers" checked> 頁尾加「第 X 頁，共 Y 頁」</label>
       </div>
@@ -112,7 +113,7 @@
 
   <script src="vendor/jszip.min.js"></script>
   <script src="vendor/docx-preview.min.js"></script>
-  <script src="formatter.js?v=2"></script>
-  <script src="app.js?v=2"></script>
+  <script src="formatter.js?v=3"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

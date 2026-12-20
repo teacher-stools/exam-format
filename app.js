@@ -58,6 +58,7 @@
     if (lastAnalysis) showAnalysis(lastAnalysis);
   }
   FIELDS.forEach((k) => $(k).addEventListener("change", save));
+  $("keepTableSize").addEventListener("change", () => { $("keepTableSize").dataset.touched = "1"; });
   ["modeKeep", "modeReplace"].forEach((id) => $(id).addEventListener("change", () => { syncMode(); save(); }));
   restore();
 
@@ -124,12 +125,16 @@
 
     const z = a.zhuyin;
     let zhuyinNote = "";
-    if (z.ruby || z.fontRuns || z.styleDefault) {
-      const parts = [];
-      if (z.ruby) parts.push(`Word 注音標示 ${z.ruby} 處`);
-      if (z.fontRuns || z.styleDefault) parts.push(`注音字型${z.fonts.length ? "（" + esc(z.fonts.join("、")) + "）" : ""}`);
-      zhuyinNote = `<p class="note">🔤 偵測到注音：${parts.join("、")}。注音字型會保留不換，只調整字級；注音標示會照原本比例縮放。</p>`;
+    const parts = [];
+    if (z.fontRuns || z.styleDefault) parts.push(`<li><b>注音字型</b>${z.fonts.length ? "（" + esc(z.fonts.join("、")) + "）" : ""}：保留字型，只改字級</li>`);
+    if (z.ruby) parts.push(`<li><b>Word 注音標示</b> ${z.ruby} 處：照原本比例縮放</li>`);
+    if (z.eq) parts.push(`<li><b>方程式欄位注音</b> ${z.eq} 處：照原本比例縮放</li>`);
+    if (z.plainParas) parts.push(`<li><b>直接打的注音符號</b> ${z.plainParas} 段：當一般文字，統一字級</li>`);
+    if (z.tables) parts.push(`<li><b>表格裡有注音或直書</b> ${z.tables} 個（可能是國字注音格）：已自動勾選右邊的「表格保留原字級」，表格裡的字不會被放大</li>`);
+    if (parts.length) {
+      zhuyinNote = `<div class="note">🔤 偵測到注音：<ul>${parts.join("")}</ul>有注音的段落不會用固定行高，避免注音被切掉。</div>`;
     }
+    if (z.tables && !$("keepTableSize").dataset.touched) $("keepTableSize").checked = true;
 
     const wh = a.wordHeader;
     const whRow = wh.text ? `
@@ -160,6 +165,7 @@
       lineSpacing: v("lineSpacing"),
       margin: v("margin"),
       fixIndent: on("fixIndent"),
+      keepTableSize: on("keepTableSize"),
       colLine: on("colLine"),
       pageNumbers: on("pageNumbers"),
       addHeader: !keepHeader(),

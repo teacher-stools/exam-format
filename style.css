@@ -116,6 +116,7 @@ select, input:not([type=checkbox]) {
 .mode span { display: flex; flex-direction: column; }
 .mode small { color: var(--muted); }
 .note { background: var(--sun-soft); border: 1px solid #ffe08a; border-radius: 8px; padding: 6px 10px; margin: 0 0 10px; font-size: .88rem; }
+.note ul { margin: 4px 0; padding-left: 20px; }
 .analysis .lead label.wordhdr { background: #f7fbfe; }
 .form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
 .form .wide { grid-column: 1 / -1; }
