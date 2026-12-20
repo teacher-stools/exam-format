@@ -74,6 +74,10 @@
   const RE_OPTION = /^[\s\u3000]*(?:[(（][A-Da-dＡ-Ｄ][)）]|[A-DＡ-Ｄ][.．、]|[①②③④⑤])/;
   // 舊表頭常見字
   const RE_HEADER_WORDS = /(學年度|學期|國民小學|國小|姓名|座號|班級|得分|評量|試卷|考試|測驗卷)/;
+  // 保留原表頭時，這些行當成標題（用標題字級）
+  const RE_TITLE_WORDS = /(學年度|學期|評量|試卷|考試|測驗|月考|期中|期末)/;
+  // 注音字型（字型本身內建注音），不能換掉
+  const RE_ZHUYIN_FONT = /注音|破音|zhuyin|bopomo|ㄅ/i;
 
   // ---- 小工具 --------------------------------------------------------------
   function kids(el, name) {
@@ -130,6 +134,7 @@
           else if (c.localName === "tab") s += "\t";
           else if (c.localName === "br" || c.localName === "cr") s += "\n";
           else if (c.localName === "pPr" || c.localName === "rPr" || c.localName === "del") continue;
+          else if (c.localName === "rt") continue; // 注音標示上方的注音
           else if (c.localName === "txbxContent") continue; // 文字方塊另外算
           else walk(c);
         } else if (c.localName !== "drawing") walk(c);
@@ -179,52 +184,128 @@
     return { zip, doc };
   }
 
-  function bodyParas(doc) {
+  function bodyBlocks(doc) {
     const body = all(doc, "body")[0];
-    return { body, paras: kids(body, "p") };
+    return { body, blocks: kids(body).filter((e) => e.localName === "p" || e.localName === "tbl") };
+  }
+  function blockText(el) {
+    if (el.localName === "p") return paraText(el);
+    return all(el, "p").map(paraText).map((t) => t.trim()).filter(Boolean).join(" ｜ ");
+  }
+  function ownerPara(el) {
+    let a = el.parentNode;
+    while (a && !(a.namespaceURI === W && a.localName === "p")) a = a.parentNode;
+    return a;
+  }
+  function fontNames(rPr) {
+    const f = rPr && kid(rPr, "rFonts");
+    if (!f) return "";
+    return ["ascii", "hAnsi", "eastAsia", "cs"].map((a) => f.getAttributeNS(W, a) || "").join("|");
+  }
+
+  // Word「頁首」裡的文字（有些老師把表頭放在頁首）
+  async function wordHeaderText(zip, doc) {
+    const ids = new Set();
+    all(doc, "headerReference").forEach((h) => ids.add(h.getAttributeNS(R, "id")));
+    if (!ids.size) return "";
+    const relsFile = zip.file("word/_rels/document.xml.rels");
+    if (!relsFile) return "";
+    const rels = new DOMParser().parseFromString(await relsFile.async("string"), "application/xml");
+    const texts = [];
+    for (const rel of Array.from(rels.getElementsByTagNameNS(PKG_REL, "Relationship"))) {
+      if (!ids.has(rel.getAttribute("Id"))) continue;
+      const f = zip.file("word/" + rel.getAttribute("Target").replace(/^\/?word\//, "").replace(/^\//, ""));
+      if (!f) continue;
+      const hd = new DOMParser().parseFromString(await f.async("string"), "application/xml");
+      all(hd, "p").forEach((p) => { const t = paraText(p).trim(); if (t) texts.push(t); });
+    }
+    return texts.join(" ｜ ");
+  }
+
+  // 樣式表預設字型是不是注音字型
+  async function styleZhuyin(zip) {
+    const f = zip.file("word/styles.xml");
+    if (!f) return false;
+    const st = new DOMParser().parseFromString(await f.async("string"), "application/xml");
+    const dd = all(st, "docDefaults")[0];
+    if (dd && RE_ZHUYIN_FONT.test(fontNames(all(dd, "rPr")[0]))) return true;
+    return all(st, "style").some((s) => (s.getAttributeNS(W, "styleId") === "Normal" || s.getAttributeNS(W, "default") === "1")
+      && s.getAttributeNS(W, "type") === "paragraph" && RE_ZHUYIN_FONT.test(fontNames(kid(s, "rPr"))));
   }
 
   async function analyze(buf) {
-    const { doc } = await load(buf);
-    const { body, paras } = bodyParas(doc);
+    const { zip, doc } = await load(buf);
+    const { body, blocks } = bodyBlocks(doc);
     const counts = { section: 0, question: 0, sub: 0, option: 0, text: 0, empty: 0 };
     all(body, "p").forEach((p) => { counts[classify(paraText(p)).kind]++; });
 
-    // 開頭段落（最多 15 段）：讓老師勾選要刪掉的舊表頭
+    // 開頭的段落和表格（最多 15 個）：讓老師勾選要刪掉的舊表頭
+    // 只有第一個大題／題目「之前」的東西才會被建議刪掉
     const lead = [];
     let seenContent = false;
-    for (let i = 0; i < paras.length && lead.length < 15; i++) {
-      const text = paraText(paras[i]);
-      const c = classify(text);
-      if (c.kind === "section" || c.kind === "question") seenContent = true;
+    for (let i = 0; i < blocks.length && lead.length < 15; i++) {
+      const el = blocks[i];
+      const text = blockText(el);
+      const kind = el.localName === "tbl" ? "table" : classify(text).kind;
+      if (kind === "section" || kind === "question") seenContent = true;
       lead.push({
         index: i,
         text: text.replace(/\s+/g, " ").trim(),
-        kind: c.kind,
-        suggestDelete: !seenContent && RE_HEADER_WORDS.test(text),
+        kind,
+        beforeContent: !seenContent,
+        suggestDelete: !seenContent && (RE_HEADER_WORDS.test(text) || /[_＿]{3,}/.test(text)),
       });
     }
-    // 表頭建議只算第一個大題/題目之前、且連續出現的段落
+    // 舊表頭中間夾的空行也一起刪
+    if (lead.some((x) => x.suggestDelete)) {
+      const lastHdr = Math.max(...lead.filter((x) => x.suggestDelete).map((x) => x.index));
+      lead.forEach((x) => {
+        if (x.beforeContent && x.kind === "empty" && x.index < lastHdr + 2) x.suggestDelete = true;
+      });
+    }
+
+    // 注音
+    let ruby = 0, zhuyinRuns = 0;
+    const zhuyinFonts = new Set();
+    const styleZ = await styleZhuyin(zip);
+    all(body, "ruby").forEach(() => ruby++);
+    all(body, "r").forEach((r) => {
+      const names = fontNames(kid(r, "rPr"));
+      if (RE_ZHUYIN_FONT.test(names)) {
+        zhuyinRuns++;
+        names.split("|").filter((n) => RE_ZHUYIN_FONT.test(n)).forEach((n) => zhuyinFonts.add(n));
+      }
+    });
+
+    const hdrText = await wordHeaderText(zip, doc);
     return {
       counts,
       lead,
       tables: all(body, "tbl").length,
       images: all(body, "drawing").length,
       sections: all(body, "sectPr").length,
+      zhuyin: { ruby, fontRuns: zhuyinRuns, fonts: Array.from(zhuyinFonts), styleDefault: styleZ },
+      wordHeader: { text: hdrText, suggestDelete: RE_HEADER_WORDS.test(hdrText) },
     };
   }
 
   // ---- 改寫 ----------------------------------------------------------------
-  function applyRunFormat(rPr, opts, pt, bold) {
-    const fonts = ensure(rPr, "rFonts", RPR_ORDER);
-    ["asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"].forEach((a) => delW(fonts, a));
-    setW(fonts, "ascii", opts.latinFont);
-    setW(fonts, "hAnsi", opts.latinFont);
-    setW(fonts, "cs", opts.latinFont);
-    setW(fonts, "eastAsia", opts.cjkFont);
-    setW(fonts, "hint", "eastAsia");
-    setW(ensure(rPr, "sz", RPR_ORDER), "val", pt * 2);
-    setW(ensure(rPr, "szCs", RPR_ORDER), "val", pt * 2);
+  // 回傳 true 表示這段字用的是注音字型（字型保留不換）
+  function applyRunFormat(rPr, opts, pt, bold, sizeOnly) {
+    const names = fontNames(rPr);
+    const zhuyin = RE_ZHUYIN_FONT.test(names) || (!names && opts._styleZhuyin);
+    if (!zhuyin && !sizeOnly) {
+      const fonts = ensure(rPr, "rFonts", RPR_ORDER);
+      ["asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"].forEach((a) => delW(fonts, a));
+      setW(fonts, "ascii", opts.latinFont);
+      setW(fonts, "hAnsi", opts.latinFont);
+      setW(fonts, "cs", opts.latinFont);
+      setW(fonts, "eastAsia", opts.cjkFont);
+      setW(fonts, "hint", "eastAsia");
+    }
+    const hp = Math.max(2, Math.round(pt * 2));
+    setW(ensure(rPr, "sz", RPR_ORDER), "val", hp);
+    setW(ensure(rPr, "szCs", RPR_ORDER), "val", hp);
     // 拿掉字距、字寬縮放，避免有的字被壓扁或拉寬
     removeKids(rPr, "spacing");
     removeKids(rPr, "w");
@@ -232,11 +313,14 @@
       ensure(rPr, "b", RPR_ORDER);
       ensure(rPr, "bCs", RPR_ORDER);
     }
+    return zhuyin;
   }
 
-  function applyParaSpacing(pPr, opts, before) {
+  function applyParaSpacing(pPr, opts, before, hasZhuyin) {
     removeKids(pPr, "spacing");
-    const ls = LINE_SPACING[opts.lineSpacing] || LINE_SPACING["1.15"];
+    let ls = LINE_SPACING[opts.lineSpacing] || LINE_SPACING["1.15"];
+    // 有注音的段落不能用固定行高，不然注音會被切掉
+    if (hasZhuyin && ls.rule === "exact") ls = LINE_SPACING["1.15"];
     insertOrdered(pPr, wEl(pPr.ownerDocument, "spacing", {
       before: before || 0, after: 0, line: ls.line, lineRule: ls.rule,
     }), PPR_ORDER);
@@ -252,29 +336,55 @@
   function formatParagraph(p, opts, state, inTable) {
     const doc = p.ownerDocument;
     const pPr = kid(p, "pPr") || insertOrdered(p, wEl(doc, "pPr"), P_ORDER);
-    const c = classify(paraText(p));
-    const isTitle = c.kind === "section";
+    const text = paraText(p);
+    const c = classify(text);
+    if (c.kind === "section" || c.kind === "question") state.beforeContent = false;
+    // 保留原表頭時：第一題之前、像「○○學年度期末評量」的行用標題字級
+    const keptTitle = !opts.addHeader && state.beforeContent && c.kind === "text" && RE_TITLE_WORDS.test(text);
+    const isTitle = c.kind === "section" || keptTitle;
     const pt = isTitle ? opts.titleSize : opts.bodySize;
+
+    // 注音標示（Word「注音標示」功能）：依原本的比例調整上方注音的大小
+    const rtSize = new Map();
+    all(p, "ruby").forEach((ruby) => {
+      if (ownerPara(ruby) !== p) return;
+      const rp = kid(ruby, "rubyPr");
+      const get = (n) => { const e = rp && kid(rp, n); return e ? +e.getAttributeNS(W, "val") || 0 : 0; };
+      const set = (n, v) => { const e = rp && kid(rp, n); if (e) setW(e, "val", v); };
+      const oHps = get("hps"), oBase = get("hpsBaseText"), oRaise = get("hpsRaise");
+      const ratio = oHps && oBase ? oHps / oBase : 0.5;
+      const nBase = Math.round(pt * 2);
+      const nHps = Math.max(2, Math.round(nBase * ratio));
+      set("hps", nHps);
+      set("hpsBaseText", nBase);
+      if (oRaise && oBase) set("hpsRaise", Math.round(oRaise * nBase / oBase));
+      const rt = kid(ruby, "rt");
+      if (rt) rtSize.set(rt, nHps / 2);
+    });
+    let hasZhuyin = rtSize.size > 0;
 
     // 段落裡的每個 run（含超連結、欄位裡的）
     all(p, "r").forEach((r) => {
       if (r.namespaceURI !== W) return;
       // 只處理屬於這個段落的 run（不碰文字方塊裡另一層段落的 run）
-      let anc = r.parentNode;
-      while (anc && !(anc.namespaceURI === W && anc.localName === "p")) anc = anc.parentNode;
-      if (anc !== p) return;
+      if (ownerPara(r) !== p) return;
       const rPr = kid(r, "rPr") || insertOrdered(r, wEl(doc, "rPr"), R_ORDER);
-      applyRunFormat(rPr, opts, pt, isTitle ? true : undefined);
+      let rt = null;
+      for (let a = r.parentNode; a && a !== p; a = a.parentNode) {
+        if (a.namespaceURI === W && a.localName === "rt") { rt = a; break; }
+      }
+      if (rt) applyRunFormat(rPr, opts, rtSize.get(rt) || pt / 2, undefined, true);
+      else if (applyRunFormat(rPr, opts, pt, isTitle ? true : undefined)) hasZhuyin = true;
     });
     // 段落標記本身（影響空白行高度）
     applyRunFormat(ensure(pPr, "rPr", PPR_ORDER), opts, pt);
 
     if (inTable) {
-      applyParaSpacing(pPr, opts, 0);
+      applyParaSpacing(pPr, opts, 0, hasZhuyin);
       return;
     }
 
-    applyParaSpacing(pPr, opts, isTitle && state.seenAny ? opts.sectionGap : 0);
+    applyParaSpacing(pPr, opts, c.kind === "section" && state.seenAny ? opts.sectionGap : 0, hasZhuyin);
     if (!opts.fixIndent) return;
 
     if (c.kind === "section") {
@@ -484,7 +594,7 @@
     const dd = all(doc, "docDefaults")[0];
     if (dd) {
       const rPrDefault = ensure(dd, "rPrDefault", ["rPrDefault", "pPrDefault"]);
-      applyRunFormat(ensure(rPrDefault, "rPr", ["rPr"]), opts, opts.bodySize);
+      applyRunFormat(ensure(rPrDefault, "rPr", ["rPr"]), opts, opts.bodySize, undefined, opts._styleZhuyin);
       const pPrDefault = ensure(dd, "pPrDefault", ["rPrDefault", "pPrDefault"]);
       applyParaSpacing(ensure(pPrDefault, "pPr", ["pPr"]), opts, 0);
     }
@@ -495,7 +605,7 @@
       const order = ["name", "aliases", "basedOn", "next", "link", "autoRedefine", "hidden", "uiPriority",
         "semiHidden", "unhideWhenUsed", "qFormat", "locked", "personal", "personalCompose", "personalReply",
         "rsid", "pPr", "rPr", "tblPr", "trPr", "tcPr", "tblStylePr"];
-      applyRunFormat(ensure(s, "rPr", order), opts, opts.bodySize);
+      applyRunFormat(ensure(s, "rPr", order), opts, opts.bodySize, undefined, opts._styleZhuyin);
     });
     zip.file("word/styles.xml", new XMLSerializer().serializeToString(doc));
   }
@@ -516,6 +626,7 @@
     nameLine: true,
     pageNumbers: true,
     deleteLead: [],
+    removeWordHeader: false,
     header: {},
   };
 
@@ -524,13 +635,15 @@
     opts.titleSize = +opts.titleSize;
     opts.bodySize = +opts.bodySize;
     const { zip, doc } = await load(buf);
-    const { body, paras } = bodyParas(doc);
+    const { body, blocks } = bodyBlocks(doc);
+    opts._styleZhuyin = await styleZhuyin(zip);
 
-    // 1. 刪掉老師勾選的舊表頭段落
-    (opts.deleteLead || []).forEach((i) => remove(paras[i]));
+    // 1. 刪掉老師勾選的舊表頭（段落或表格），和 Word 頁首裡的舊表頭
+    (opts.deleteLead || []).forEach((i) => remove(blocks[i]));
+    if (opts.removeWordHeader) all(body, "sectPr").forEach((s) => removeKids(s, "headerReference"));
 
     // 2. 字型、字級、行距、題號縮排
-    const state = { textIndent: 0, questionIndent: 0, seenAny: false };
+    const state = { textIndent: 0, questionIndent: 0, seenAny: false, beforeContent: true };
     all(body, "p").forEach((p) => {
       let a = p.parentNode, inTable = false, inBox = false;
       while (a && a !== body) {
@@ -538,7 +651,7 @@
         if (a.namespaceURI === W && a.localName === "txbxContent") inBox = true;
         a = a.parentNode;
       }
-      formatParagraph(p, opts, inBox ? {} : state, inTable || inBox);
+      formatParagraph(p, opts, inBox ? { beforeContent: state.beforeContent } : state, inTable || inBox);
     });
 
     // 3. 版面：只留一個節（拿掉原檔中間的分節），套上紙張、邊界、欄數

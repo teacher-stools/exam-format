@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>考卷格式統一工具｜后庄國小</title>
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
   <header class="top">
@@ -67,7 +67,12 @@
 
     <section class="card" id="step3">
       <h2><span class="num">3</span>表頭</h2>
-      <label class="switch"><input type="checkbox" id="addHeader" checked> 在最上面加上統一表頭</label>
+      <div class="modes">
+        <label class="mode"><input type="radio" name="hmode" id="modeReplace" checked>
+          <span><strong>換成統一表頭</strong><small>刪掉考卷原本的表頭，用下面填的資料重做一個，每份考卷都一樣。</small></span></label>
+        <label class="mode"><input type="radio" name="hmode" id="modeKeep">
+          <span><strong>保留原本表頭</strong><small>表頭不動，只把字型、字級統一（表頭標題用標題字級）。</small></span></label>
+      </div>
       <div class="form" id="headerForm">
         <label class="wide">學校<input id="h_school" value="苗栗縣后庄國民小學"></label>
         <label>學年度<input id="h_year" placeholder="115" inputmode="numeric"></label>
@@ -107,7 +112,7 @@
 
   <script src="vendor/jszip.min.js"></script>
   <script src="vendor/docx-preview.min.js"></script>
-  <script src="formatter.js?v=1"></script>
-  <script src="app.js?v=1"></script>
+  <script src="formatter.js?v=2"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>

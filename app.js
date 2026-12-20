@@ -2,13 +2,14 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const F = window.ExamFormatter;
-  const KIND = { section: "大題", question: "題目", sub: "小題", option: "選項", text: "文字", empty: "空行" };
+  const KIND = { section: "大題", question: "題目", sub: "小題", option: "選項", text: "文字", empty: "空行", table: "表格" };
   const STORE = "examFormat.settings.v1";
 
   let fileBuf = null;
   let fileName = "";
   let lastUrl = null;
   let layout = "B4-land-2";
+  let lastAnalysis = null;
 
   // ---- 版面選項 ----
   const layoutsEl = $("layouts");
@@ -28,11 +29,11 @@
 
   // ---- 記住上次的設定 ----
   const FIELDS = ["titleSize", "bodySize", "cjkFont", "lineSpacing", "margin", "fixIndent", "colLine",
-    "pageNumbers", "addHeader", "nameLine", "h_school", "h_year", "h_term", "h_exam", "h_grade",
+    "pageNumbers", "modeKeep", "nameLine", "h_school", "h_year", "h_term", "h_exam", "h_grade",
     "h_subject", "h_teacher", "h_time"];
   function save() {
     const s = { layout };
-    FIELDS.forEach((k) => { const el = $(k); s[k] = el.type === "checkbox" ? el.checked : el.value; });
+    FIELDS.forEach((k) => { const el = $(k); s[k] = isCheck(el) ? el.checked : el.value; });
     try { localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) { /* 無痕模式 */ }
   }
   function restore() {
@@ -43,14 +44,21 @@
       FIELDS.forEach((k) => {
         const el = $(k);
         if (!(k in s)) return;
-        if (el.type === "checkbox") el.checked = !!s[k]; else el.value = s[k];
+        if (isCheck(el)) el.checked = !!s[k]; else el.value = s[k];
       });
+      $("modeReplace").checked = !$("modeKeep").checked;
     }
     markLayout();
-    $("headerForm").classList.toggle("off", !$("addHeader").checked);
+    syncMode();
+  }
+  function isCheck(el) { return el.type === "checkbox" || el.type === "radio"; }
+  function keepHeader() { return $("modeKeep").checked; }
+  function syncMode() {
+    $("headerForm").classList.toggle("off", keepHeader());
+    if (lastAnalysis) showAnalysis(lastAnalysis);
   }
   FIELDS.forEach((k) => $(k).addEventListener("change", save));
-  $("addHeader").addEventListener("change", () => $("headerForm").classList.toggle("off", !$("addHeader").checked));
+  ["modeKeep", "modeReplace"].forEach((id) => $(id).addEventListener("change", () => { syncMode(); save(); }));
   restore();
 
   // ---- 選檔 ----
@@ -78,11 +86,13 @@
     try {
       fileBuf = await file.arrayBuffer();
       const a = await F.analyze(fileBuf);
+      lastAnalysis = a;
       showAnalysis(a);
       $("run").disabled = false;
       status("已讀取考卷，確認設定後按「校正並產生 Word」。");
     } catch (err) {
       fileBuf = null;
+      lastAnalysis = null;
       $("run").disabled = true;
       $("analysis").hidden = true;
       status(err.message || String(err), "err");
@@ -100,15 +110,40 @@
       `大題 ${c.section}`, `題目 ${c.question}`, c.sub ? `小題 ${c.sub}` : "",
       c.option ? `選項行 ${c.option}` : "", a.tables ? `表格 ${a.tables}` : "", a.images ? `圖片 ${a.images}` : "",
     ].filter(Boolean).map((s) => `<span>${s}</span>`).join("");
-    const rows = a.lead.map((p) => `
-      <label class="${p.suggestDelete ? "del" : ""}">
-        <input type="checkbox" data-index="${p.index}" ${p.suggestDelete ? "checked" : ""}>
+    // 「換成統一表頭」才預先勾選舊表頭；「保留原本表頭」全部不勾
+    const keep = keepHeader();
+    const rows = a.lead.map((p) => {
+      const on = !keep && p.suggestDelete;
+      return `
+      <label class="${on ? "del" : ""}">
+        <input type="checkbox" data-index="${p.index}" ${on ? "checked" : ""}>
         <span class="txt">${p.text ? esc(p.text) : "<em>（空行）</em>"}</span>
         <span class="kind">${KIND[p.kind] || ""}</span>
-      </label>`).join("");
-    box.innerHTML = `<div class="stats">${stats}</div>
-      <p class="hint" style="margin:0 0 6px">勾選要刪掉的「舊表頭」段落（已先幫你勾出像表頭的行）：</p>
-      <div class="lead">${rows}</div>`;
+      </label>`;
+    }).join("");
+
+    const z = a.zhuyin;
+    let zhuyinNote = "";
+    if (z.ruby || z.fontRuns || z.styleDefault) {
+      const parts = [];
+      if (z.ruby) parts.push(`Word 注音標示 ${z.ruby} 處`);
+      if (z.fontRuns || z.styleDefault) parts.push(`注音字型${z.fonts.length ? "（" + esc(z.fonts.join("、")) + "）" : ""}`);
+      zhuyinNote = `<p class="note">🔤 偵測到注音：${parts.join("、")}。注音字型會保留不換，只調整字級；注音標示會照原本比例縮放。</p>`;
+    }
+
+    const wh = a.wordHeader;
+    const whRow = wh.text ? `
+      <label class="wordhdr ${!keep && wh.suggestDelete ? "del" : ""}">
+        <input type="checkbox" id="rmWordHeader" ${!keep && wh.suggestDelete ? "checked" : ""}>
+        <span class="txt">${esc(wh.text)}</span>
+        <span class="kind">Word 頁首</span>
+      </label>` : "";
+
+    box.innerHTML = `<div class="stats">${stats}</div>${zhuyinNote}
+      <p class="hint" style="margin:0 0 6px">${keep
+        ? "目前選「保留原本表頭」：原本的表頭會留著，只統一字型字級。要刪的行可以自己勾。"
+        : "勾選要刪掉的「舊表頭」（已先幫你勾出像表頭的行和表格，請確認）："}</p>
+      <div class="lead">${whRow}${rows}</div>`;
     box.querySelectorAll("input[type=checkbox]").forEach((cb) =>
       cb.addEventListener("change", () => cb.parentElement.classList.toggle("del", cb.checked)));
     box.hidden = false;
@@ -127,7 +162,8 @@
       fixIndent: on("fixIndent"),
       colLine: on("colLine"),
       pageNumbers: on("pageNumbers"),
-      addHeader: on("addHeader"),
+      addHeader: !keepHeader(),
+      removeWordHeader: !!($("rmWordHeader") && $("rmWordHeader").checked),
       nameLine: on("nameLine"),
       deleteLead: Array.from($("analysis").querySelectorAll("input[data-index]:checked")).map((cb) => +cb.dataset.index),
       header: {

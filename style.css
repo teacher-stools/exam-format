@@ -106,7 +106,17 @@ select, input:not([type=checkbox]) {
 .checks { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; font-size: .92rem; }
 .hint { color: var(--muted); font-size: .85rem; margin: 10px 0 0; }
 
-.switch { display: block; margin-bottom: 12px; font-weight: 600; }
+.modes { display: grid; gap: 8px; margin-bottom: 14px; }
+.mode {
+  display: flex; gap: 10px; align-items: flex-start; cursor: pointer;
+  border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px;
+}
+.mode:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); box-shadow: inset 4px 0 0 var(--sun); }
+.mode input { margin-top: 4px; }
+.mode span { display: flex; flex-direction: column; }
+.mode small { color: var(--muted); }
+.note { background: var(--sun-soft); border: 1px solid #ffe08a; border-radius: 8px; padding: 6px 10px; margin: 0 0 10px; font-size: .88rem; }
+.analysis .lead label.wordhdr { background: #f7fbfe; }
 .form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
 .form .wide { grid-column: 1 / -1; }
 .form label.check { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); }
