@@ -573,6 +573,41 @@
     return out;
   }
 
+  // 保留原本表頭時：找出第一個大題／題目之前的表頭範圍，回傳最後一個段落
+  // （表頭最後是表格時，在表格後面補一個很小的空段落來放分節）
+  function keptHeaderEnd(body, opts) {
+    let last = null, hasText = false, found = false;
+    for (const el of kids(body)) {
+      if (el.localName === "p") {
+        const k = classify(paraText(el)).kind;
+        if (k === "section" || k === "question") { found = true; break; }
+      } else if (el.localName !== "tbl") continue;
+      if (blockText(el).trim() || all(el, "drawing").length) hasText = true;
+      last = el;
+    }
+    if (!found || !last || !hasText) return null;
+    // 表頭後面多出來的空行不要算進表頭
+    while (last.localName === "p" && !paraText(last).trim() && !all(last, "drawing").length) {
+      let prev = last.previousSibling;
+      while (prev && !(prev.nodeType === 1 && (prev.localName === "p" || prev.localName === "tbl"))) prev = prev.previousSibling;
+      if (!prev) break;
+      last = prev;
+    }
+    if (last.localName === "tbl") {
+      const doc = body.ownerDocument;
+      const p = wEl(doc, "p");
+      const pPr = wEl(doc, "pPr");
+      p.appendChild(pPr);
+      insertOrdered(pPr, wEl(doc, "spacing", { before: 0, after: 0, line: 40, lineRule: "exact" }), PPR_ORDER);
+      const rPr = wEl(doc, "rPr");
+      insertOrdered(pPr, rPr, PPR_ORDER);
+      applyRunFormat(rPr, opts, 1);
+      body.insertBefore(p, last.nextSibling);
+      last = p;
+    }
+    return last;
+  }
+
   // ---- 頁尾頁碼 ------------------------------------------------------------
   function footerXml(opts) {
     const rpr = `<w:rPr><w:rFonts w:ascii="${opts.latinFont}" w:hAnsi="${opts.latinFont}" w:eastAsia="${opts.cjkFont}" w:hint="eastAsia"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr>`;
@@ -699,19 +734,23 @@
     const sectPrs = [sectPr];
 
     // 4. 表頭（雙欄時表頭自己一節、橫跨兩欄）
+    let headEnd = null; // 表頭的最後一個段落
     if (opts.addHeader) {
       const hdr = buildHeader(doc, opts);
       if (hdr.length) {
         const first = kids(body)[0] || null;
         hdr.forEach((p) => body.insertBefore(p, first));
-        if (g.L.cols > 1) {
-          const headSect = sectPr.cloneNode(true);
-          writeSectPr(headSect, g, opts, 1);
-          insertOrdered(kid(hdr[hdr.length - 1], "pPr"), headSect, PPR_ORDER);
-          insertOrdered(sectPr, wEl(doc, "type", { val: "continuous" }), SECT_ORDER);
-          sectPrs.push(headSect);
-        }
+        headEnd = hdr[hdr.length - 1];
       }
+    } else {
+      headEnd = keptHeaderEnd(body, opts);
+    }
+    if (headEnd && g.L.cols > 1) {
+      const headSect = sectPr.cloneNode(true);
+      writeSectPr(headSect, g, opts, 1);
+      insertOrdered(kid(headEnd, "pPr") || insertOrdered(headEnd, wEl(doc, "pPr"), P_ORDER), headSect, PPR_ORDER);
+      insertOrdered(sectPr, wEl(doc, "type", { val: "continuous" }), SECT_ORDER);
+      sectPrs.push(headSect);
     }
 
     // 5. 頁碼
